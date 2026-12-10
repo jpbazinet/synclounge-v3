@@ -1,10 +1,10 @@
 # build environment
-FROM --platform=$BUILDPLATFORM node:24-alpine AS build-stage
+FROM --platform=$BUILDPLATFORM node:26.14.0-alpine@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f AS build-stage
 RUN mkdir /app && chown -R node:node /app
 WORKDIR /app
-RUN apk add --no-cache python3 make g++
+RUN apk add --no-cache python3 make g++ 'libcrypto3>=3.5.9-r1' 'libssl3>=3.5.9-r1' 'zlib>=1.4-r0'
 USER node
-COPY --link --chown=1000:1000 package*.json ./
+COPY --link --chown=1000:1000 package*.json .npmrc ./
 COPY --link --chown=1000:1000 packages packages
 RUN SKIP_BUILD=true npm ci
 COPY --link --chown=1000:1000 . .
@@ -14,22 +14,23 @@ ARG VERSION
 RUN npm run build
 
 # dependency environment
-FROM node:24-alpine AS dependency-stage
+FROM node:26.14.0-alpine@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f AS dependency-stage
 RUN mkdir /app && chown -R node:node /app
 WORKDIR /app
-RUN apk add --no-cache python3 make g++
+RUN apk add --no-cache python3 make g++ 'libcrypto3>=3.5.9-r1' 'libssl3>=3.5.9-r1' 'zlib>=1.4-r0'
 USER node
-COPY --link --chown=1000:1000 package*.json ./
+COPY --link --chown=1000:1000 package*.json .npmrc ./
 COPY --link --chown=1000:1000 packages packages
 RUN SKIP_BUILD=true npm ci
-RUN npm prune --production
+RUN npm prune --omit=dev
 
 # production environment
-FROM node:24-alpine AS production-stage
+FROM node:26.14.0-alpine@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f AS production-stage
 ENV NODE_ENV=production
 RUN mkdir /app && chown -R node:node /app
 WORKDIR /app
-RUN apk add --no-cache tini
+# Require the Alpine security fixes even when the pinned Node base predates them.
+RUN apk add --no-cache tini 'libcrypto3>=3.5.9-r1' 'libssl3>=3.5.9-r1' 'zlib>=1.4-r0'
 
 USER node
 COPY --link --chown=1000:1000 server.js cache.js poster-proxy.js request-abort.js ./

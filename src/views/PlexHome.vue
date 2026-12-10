@@ -5,10 +5,21 @@
       type="info"
       variant="tonal"
       class="recovery-panel"
-      title="No movie is playing in this room"
+      :title="playbackNotice.title"
     >
-      You’re in the room, but there’s no playback to restore. Rooms clear when everyone leaves.
-      Pick a movie below, or wait for your host to start one.
+      {{ playbackNotice.text }}
+      <div
+        v-if="GET_HOST_USER?.media && GET_HOST_USER.state !== 'stopped' && !AM_I_HOST"
+        class="mt-3"
+      >
+        <v-btn
+          variant="tonal"
+          :loading="syncPending"
+          @click="retryHostPlayback"
+        >
+          Retry host playback
+        </v-btn>
+      </div>
     </v-alert>
     <v-alert
       v-if="GET_PLEX_SERVERS.length && !hasEnabledServers"
@@ -90,7 +101,7 @@
         >
           <v-container class="fill-height">
             <v-row
-              dense
+              density="compact"
               justify="center"
               align="center"
             >
@@ -169,6 +180,7 @@
 <script>
 import { defineAsyncComponent } from 'vue';
 import { mapActions, mapGetters, mapMutations } from 'vuex';
+import hostPlaybackNotice from '@/utils/hostPlaybackNotice';
 import linkWithRoom from '@/mixins/linkwithroom';
 
 export default {
@@ -185,10 +197,17 @@ export default {
   data: () => ({
     abortController: null,
     refreshPending: false,
+    syncPending: false,
     refreshError: false,
   }),
 
   computed: {
+    playbackNotice() {
+      const id = this.GET_HOST_USER?.media?.machineIdentifier;
+      const server = this.GET_PLEX_SERVERS.find((candidate) => candidate.clientIdentifier === id);
+      return hostPlaybackNotice(this.GET_HOST_USER, server, this.IS_PLEX_SERVER_ENABLED(id));
+    },
+    ...mapGetters('synclounge', ['GET_HOST_USER', 'AM_I_HOST']),
     hasEnabledServers() {
       return this.GET_PLEX_SERVERS.some((server) => this.IS_PLEX_SERVER_ENABLED(server.clientIdentifier));
     },
@@ -210,6 +229,16 @@ export default {
   },
 
   methods: {
+    ...mapActions('synclounge', ['MANUAL_SYNC']),
+    async retryHostPlayback() {
+      if (this.syncPending) return;
+      this.syncPending = true;
+      try {
+        await this.MANUAL_SYNC({ notify: true });
+      } finally {
+        this.syncPending = false;
+      }
+    },
     visibilityLabel(server) {
       return `${this.IS_PLEX_SERVER_ENABLED(server.clientIdentifier) ? 'Hide' : 'Show'} libraries from ${server.name}`;
     },

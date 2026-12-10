@@ -33,6 +33,13 @@ let seekRebaseRevision = null;
 let blockedSeekRevision = null;
 let isPlayerStopping = false;
 const streamRecovery = createStreamRecovery();
+let presentationTimeline = null;
+const setPresentationPaused = (paused) => {
+  if (!presentationTimeline || presentationTimeline.paused === paused) return;
+  if (!presentationTimeline.paused) presentationTimeline.offset += Date.now() - presentationTimeline.at;
+  presentationTimeline.at = Date.now();
+  presentationTimeline.paused = paused;
+};
 let bufferingStartedAt = null;
 let bufferingEpisode = 0;
 let lastHealthDiagnosticAt = 0;
@@ -151,9 +158,11 @@ export default {
     ...getters.GET_PART_PARAMS,
   }),
 
-  FETCH_PLAYER_CURRENT_TIME_MS_OR_FALLBACK: ({ getters }) => (getters.GET_MASK_PLAYER_STATE
-    ? getters.GET_OFFSET_MS
-    : getCurrentTimeMs() || getters.GET_OFFSET_MS),
+  FETCH_PLAYER_CURRENT_TIME_MS_OR_FALLBACK: ({ getters }) => {
+    if (getters.GET_MASK_PLAYER_STATE || !isMediaElementAttached()) return getters.GET_OFFSET_MS;
+    const time = getCurrentTimeMs();
+    return Number.isFinite(time) ? time : getters.GET_OFFSET_MS;
+  },
 
   SEND_PLEX_DECISION_REQUEST: async ({ getters, commit, dispatch }, { signal, ensureCurrent = () => {} } = {}) => {
     console.debug('SEND_PLEX_DECISION_REQUEST:', getters.GET_DECISION_URL);
@@ -183,8 +192,9 @@ export default {
   },
 
   CHANGE_MAX_VIDEO_BITRATE: async ({ commit, dispatch }, bitrate) => {
+    commit('SET_VIDEO_QUOTA_FALLBACK', false);
     commit('settings/SET_SLPLAYERQUALITY', bitrate, { root: true });
-    await dispatch('UPDATE_PLAYER_SRC_AND_KEEP_TIME');
+    await dispatch('UPDATE_PLAYER_SRC_AND_KEEP_TIME', { personalChange: true });
   },
 
   CHANGE_AUDIO_STREAM: async ({ getters, dispatch }, audioStreamID) => {
@@ -197,7 +207,7 @@ export default {
     await dispatch('plexclients/RELOAD_ACTIVE_MEDIA_METADATA', null, { root: true });
 
     // Redo src
-    await dispatch('UPDATE_PLAYER_SRC_AND_KEEP_TIME');
+    await dispatch('UPDATE_PLAYER_SRC_AND_KEEP_TIME', { personalChange: true });
   },
 
   CHANGE_SUBTITLE_STREAM: async ({ getters, dispatch }, subtitleStreamID) => {
@@ -210,22 +220,43 @@ export default {
     await dispatch('plexclients/RELOAD_ACTIVE_MEDIA_METADATA', null, { root: true });
 
     // Redo src
-    await dispatch('UPDATE_PLAYER_SRC_AND_KEEP_TIME');
+    await dispatch('UPDATE_PLAYER_SRC_AND_KEEP_TIME', { personalChange: true });
   },
 
   CHANGE_MEDIA_INDEX: async ({ commit, dispatch }, index) => {
     commit('SET_MEDIA_INDEX', index);
-    await dispatch('UPDATE_PLAYER_SRC_AND_KEEP_TIME');
+    await dispatch('UPDATE_PLAYER_SRC_AND_KEEP_TIME', { personalChange: true });
   },
 
   // Changes the player src to the new one and restores the time afterwards
   UPDATE_PLAYER_SRC_AND_KEEP_TIME: async ({ commit, dispatch }, options) => {
     const revision = sourceRevision;
-    const offset = await abortable(dispatch('FETCH_PLAYER_CURRENT_TIME_MS_OR_FALLBACK'), options?.signal);
+    const previous = presentationTimeline;
+    const paused = previous ? previous.paused : isPaused();
+    const offset = previous
+      ? previous.offset + (previous.paused ? 0 : Date.now() - previous.at)
+      : await abortable(dispatch('FETCH_PLAYER_CURRENT_TIME_MS_OR_FALLBACK'), options?.signal);
     throwIfAborted(options?.signal);
     if (revision !== sourceRevision) throw new DOMException('Source replaced', 'AbortError');
+    if (!options?.personalChange) {
+      commit('SET_OFFSET_MS', offset);
+      await dispatch('CHANGE_PLAYER_SRC', options);
+      return;
+    }
+    // Personal stream settings must not freeze or rewind the room's host clock.
+    const restorePaused = options?.restorePaused ?? paused;
+    const anchor = { offset, at: Date.now(), paused: restorePaused };
+    const getRestoreTime = () => anchor.offset + (anchor.paused ? 0 : Date.now() - anchor.at);
+    const getRestorePaused = () => anchor.paused;
+    presentationTimeline = anchor;
     commit('SET_OFFSET_MS', offset);
-    await dispatch('CHANGE_PLAYER_SRC', options);
+    try {
+      await dispatch('CHANGE_PLAYER_SRC', {
+        ...options, restorePaused, getRestoreTime, getRestorePaused,
+      });
+    } finally {
+      if (presentationTimeline === anchor) presentationTimeline = null;
+    }
   },
 
   CHANGE_SUBTITLES: async ({ getters, dispatch }, options) => {
@@ -242,7 +273,7 @@ export default {
   },
 
   CHANGE_PLAYER_SRC: async ({ getters, commit, dispatch }, {
-    signal, restorePaused, ensureOwner = () => {},
+    signal, restorePaused, getRestoreTime, getRestorePaused, ensureOwner = () => {},
   } = {}) => {
     throwIfAborted(signal);
     if (!signal || restorePaused === undefined) streamRecovery.cancel();
@@ -281,7 +312,7 @@ export default {
         await abortable(dispatch('SEND_PLEX_DECISION_REQUEST', { signal, ensureCurrent }), signal);
         ensureCurrent();
         await abortable(dispatch('LOAD_PLAYER_SRC', {
-          signal, ensureCurrent, restorePaused, onLoadStart,
+          signal, ensureCurrent, restorePaused, getRestoreTime, getRestorePaused, onLoadStart,
         }), signal);
         ensureCurrent();
       } catch (e) {
@@ -296,7 +327,7 @@ export default {
         await abortable(dispatch('SEND_PLEX_DECISION_REQUEST', { signal, ensureCurrent }), signal);
         ensureCurrent();
         await abortable(dispatch('LOAD_PLAYER_SRC', {
-          signal, ensureCurrent, restorePaused, onLoadStart,
+          signal, ensureCurrent, restorePaused, getRestoreTime, getRestorePaused, onLoadStart,
         }), signal);
         ensureCurrent();
       }
@@ -359,19 +390,27 @@ export default {
     { signal },
   ),
 
-  FETCH_TIMELINE_POLL_DATA: async ({ getters, dispatch }) => (isMediaElementAttached()
-    ? {
-      time: await dispatch('FETCH_PLAYER_CURRENT_TIME_MS_OR_FALLBACK'),
-      duration: getDurationMs(),
-      playbackRate: getPlaybackRate(),
-      state: getters.GET_PLAYER_STATE,
+  FETCH_TIMELINE_POLL_DATA: async ({ getters, dispatch }) => {
+    if (presentationTimeline) {
+      return {
+        time: presentationTimeline.offset + (presentationTimeline.paused ? 0 : Date.now() - presentationTimeline.at),
+        duration: getDurationMs(),
+        playbackRate: 1,
+        state: presentationTimeline.paused ? 'paused' : 'playing',
+      };
     }
-    : {
-      time: getters.GET_OFFSET_MS,
-      duration: 0,
-      playbackRate: 0,
-      state: getters.GET_PLAYER_STATE,
-    }),
+    if (isMediaElementAttached()) {
+      return {
+        time: await dispatch('FETCH_PLAYER_CURRENT_TIME_MS_OR_FALLBACK'),
+        duration: getDurationMs(),
+        playbackRate: getPlaybackRate(),
+        state: getters.GET_PLAYER_STATE,
+      };
+    }
+    return {
+      time: getters.GET_OFFSET_MS, duration: 0, playbackRate: 0, state: getters.GET_PLAYER_STATE,
+    };
+  },
 
   HANDLE_PLAYER_PLAYING: async ({ getters, dispatch }) => {
     if (getters.GET_PLAYER_STATE === 'stopped') {
@@ -452,9 +491,12 @@ export default {
   },
 
   HANDLE_PLAYER_CLICK: async ({ dispatch }, e) => {
-    if (!e.target.classList.contains('shaka-close-button')) {
-      await dispatch('SEND_PARTY_PLAY_PAUSE');
-    }
+    const { target } = e;
+    const playButton = target?.closest?.('.shaka-small-play-button, .shaka-play-button');
+    // Play buttons have their own listeners; ignore their bubbled container click.
+    if (playButton && e.currentTarget !== playButton) return;
+    if (!playButton && target?.tagName !== 'VIDEO') return;
+    await dispatch('SEND_PARTY_PLAY_PAUSE');
   },
 
   HANDLE_SEEKING: async ({ state, dispatch }) => {
@@ -545,31 +587,42 @@ export default {
     }
   },
 
-  HANDLE_ERROR: ({ dispatch }, e) => {
+  HANDLE_ERROR: ({ dispatch, commit, state }, e) => {
     if (isPlayerStopping) return Promise.resolve('cancelled');
-    dispatch('REPORT_PLAYBACK_DIAGNOSTIC', {
-      event: 'player-error', details: summarizePlayerError(e),
-    });
+    const details = summarizePlayerError(e);
+    dispatch('REPORT_PLAYBACK_DIAGNOSTIC', { event: 'player-error', details });
+    const videoQuotaExceeded = details?.code === 3017 && details.data?.[0] === 'video';
     const restorePaused = Boolean(isPaused());
+    // Capture the failure position before backoff or a failed reload resets the decoder.
+    // Keep a rejected lookup handled even if a coalesced/cancelled task never awaits it.
+    const savedOffset = dispatch('FETCH_PLAYER_CURRENT_TIME_MS_OR_FALLBACK');
+    Promise.resolve(savedOffset).catch(() => {});
     return streamRecovery.run(async (signal, attempt) => {
       await dispatch('REPORT_PLAYBACK_DIAGNOSTIC', {
         event: 'stream-recovery-start', details: { attempt },
       });
       throwIfAborted(signal);
-      await dispatch('UPDATE_PLAYER_SRC_AND_KEEP_TIME', { signal, restorePaused });
+      const offset = await abortable(savedOffset, signal);
+      throwIfAborted(signal);
+      if (videoQuotaExceeded) commit('SET_VIDEO_QUOTA_FALLBACK', true);
+      commit('SET_OFFSET_MS', offset);
+      await dispatch('CHANGE_PLAYER_SRC', { signal, restorePaused });
       throwIfAborted(signal);
       await dispatch('REPORT_PLAYBACK_DIAGNOSTIC', { event: 'stream-recovery-complete' });
     }, async (signal) => {
       await dispatch('REPORT_PLAYBACK_DIAGNOSTIC', { event: 'stream-recovery-exhausted' });
       throwIfAborted(signal);
       await dispatch('DISPLAY_NOTIFICATION', {
-        text: 'Playback could not recover. Check your connection, then reopen the movie to retry.',
+        text: videoQuotaExceeded
+          ? 'Your browser ran out of video buffer space. Choose a lower quality and reopen the movie.'
+          : 'Playback could not recover. Check your connection, then reopen the movie to retry.',
         color: 'error',
       }, { root: true });
-    });
+    }, { retry: !(videoQuotaExceeded && state?.videoQuotaFallback) });
   },
 
   PRESS_PLAY: async ({ commit }) => {
+    setPresentationPaused(false);
     const success = await play();
     if (!success) {
       // Muted autoplay is always allowed by browsers
@@ -586,12 +639,14 @@ export default {
     const mediaElement = getMediaElement();
     if (mediaElement) {
       mediaElement.muted = false;
+      if (mediaElement.volume === 0) mediaElement.volume = 1;
     }
     commit('SET_AUTOPLAY_BLOCKED', false);
     await dispatch('PRESS_PLAY');
   },
 
   PRESS_PAUSE: () => {
+    setPresentationPaused(true);
     pause();
   },
 
@@ -607,6 +662,7 @@ export default {
   },
 
   PRESS_STOP: async ({ getters, commit, dispatch }) => {
+    presentationTimeline = null;
     isPlayerStopping = true;
     streamRecovery.cancel();
     sourceRevision += 1;
@@ -652,7 +708,7 @@ export default {
     const timeUntilSynced = (seekToMs - currentTimeMs) / (rate - 1);
     console.log('ms until synced: ', timeUntilSynced);
 
-    const main = CAF(function* main(signal) {
+    const main = CAF(function* syncPlaybackRate(signal) {
       // Register listener before setting rate — setPlaybackRate fires ratechange synchronously
       const rateChangePromise = dispatch('PROCESS_STATE_UPDATE_ON_PLAYER_EVENT', {
         signal,
@@ -729,7 +785,7 @@ export default {
     const timeoutSignal = timeoutToken.signal;
     const anySignal = CAF.signalRace([cancelSignal, timeoutSignal]);
 
-    const main = CAF(function* main(signal) {
+    const main = CAF(function* waitForSeek(signal) {
       yield waitForMediaElementEvent({ signal, type: 'seeked' });
     });
 
@@ -879,7 +935,7 @@ export default {
   },
 
   LOAD_PLAYER_SRC: async ({ getters, commit, dispatch }, {
-    signal, ensureCurrent = () => {}, restorePaused, onLoadStart = () => {},
+    signal, ensureCurrent = () => {}, restorePaused, getRestoreTime, getRestorePaused, onLoadStart = () => {},
   } = {}) => {
     const url = getters.GET_SRC_URL;
     const offset = getters.GET_OFFSET_MS;
@@ -894,22 +950,46 @@ export default {
     await unload();
     throwIfAborted(signal);
     ensureCurrent();
-    await abortable(load(url), signal);
+    // Let Shaka fetch the segment at the resume point. Starting at zero and seeking
+    // immediately after load can be overwritten by its initial playhead positioning.
+    const loadStartedAt = Date.now();
+    await abortable(offset > 0 ? load(url, offset / 1000) : load(url), signal);
     throwIfAborted(signal);
     ensureCurrent();
     console.debug('LOAD_PLAYER_SRC: loaded, offset:', getters.GET_OFFSET_MS);
     dispatch('REPORT_PLAYBACK_DIAGNOSTIC', { event: 'playback-loaded' });
 
-    if (offset > 0) {
+    if (restorePaused !== undefined && !isCasting()) {
+      await waitForVideoReady(mediaElement, signal);
+      ensureCurrent();
+      throwIfAborted(signal);
+      const landed = () => isSeekLandingValid({
+        actual: getCurrentTimeMs(),
+        target: offset,
+        elapsedMs: Date.now() - loadStartedAt,
+        paused: restorePaused,
+        rate: getPlaybackRate() || 1,
+      });
+      if (offset > 0 && !getRestoreTime && !landed()) {
+        // A receiver may ignore the start position. Try once, then let the bounded
+        // recovery policy handle a decoder that still displays the wrong frame.
+        commit('SET_SYNC_SEEK_TARGET', offset);
+        setCurrentTimeMs(offset);
+        await waitForVideoReady(mediaElement, signal);
+        ensureCurrent();
+        throwIfAborted(signal);
+        if (!landed()) throw new Error('Replacement stream missed the resume position');
+      }
+    } else if (offset > 0 && !getRestoreTime) {
       commit('SET_SYNC_SEEK_TARGET', offset);
       setCurrentTimeMs(offset);
     }
-    // Casting leaves the local video idle; readiness is handled by the receiver.
-    if (restorePaused !== undefined && !isCasting()) await waitForVideoReady(mediaElement, signal);
     throwIfAborted(signal);
     ensureCurrent();
-    if (restorePaused === true) pause();
-    else if (restorePaused === false) await dispatch('PRESS_PLAY');
+    if (getRestoreTime) setCurrentTimeMs(getRestoreTime());
+    const finalPaused = getRestorePaused ? getRestorePaused() : restorePaused;
+    if (finalPaused === true) pause();
+    else if (finalPaused === false) await dispatch('PRESS_PLAY');
     throwIfAborted(signal);
     ensureCurrent();
   },
@@ -1094,7 +1174,7 @@ export default {
 
     const clickListener = (e) => dispatch('HANDLE_PLAYER_CLICK', e);
     getSmallPlayButton().addEventListener('click', clickListener);
-    getBigPlayButton().addEventListener('click', clickListener);
+    getBigPlayButton()?.addEventListener('click', clickListener);
     commit('SET_CLICK_EVENT_LISTENER', clickListener);
 
     const errorListener = (e) => dispatch('HANDLE_ERROR', e);
@@ -1114,7 +1194,7 @@ export default {
 
     if (getters.GET_CLICK_EVENT_LISTENER) {
       getSmallPlayButton().removeEventListener('click', getters.GET_CLICK_EVENT_LISTENER);
-      getBigPlayButton().removeEventListener('click', getters.GET_CLICK_EVENT_LISTENER);
+      getBigPlayButton()?.removeEventListener('click', getters.GET_CLICK_EVENT_LISTENER);
     }
     commit('SET_CLICK_EVENT_LISTENER', null);
 

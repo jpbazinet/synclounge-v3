@@ -3,7 +3,7 @@
 const { randomUUID } = require('node:crypto');
 const path = require('path');
 const fs = require('fs');
-const syncloungeServer = require('./packages/syncloungeserver/dist/lib.js'); // eslint-disable-line import/extensions
+const syncloungeServer = require('./packages/syncloungeserver/dist/lib.js'); // eslint-disable-line import-x/extensions
 const config = require('./config');
 const {
   createCache,
@@ -48,9 +48,6 @@ const ROOM_POSTER_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const roomPosterPath = (room, revision) => (
   `/share/room-poster/${encodeURIComponent(room)}/${encodeURIComponent(revision)}`
 );
-
-// Log exactly the browser-safe projection rather than deployment-only configuration.
-console.log(publicAppConfig);
 
 const { setMetadata, getMetadata, deleteMetadata } = createCache();
 const {
@@ -119,7 +116,7 @@ function injectOgTags(html, meta) {
     '',
   );
 
-  return cleaned.replace('</head>', `    ${tags}\n  </head>`);
+  return cleaned.replace('</head>', () => `    ${tags}\n  </head>`);
 }
 
 // --- In-memory rate limiter (sliding window, no external deps) ---
@@ -291,8 +288,9 @@ const preStaticInjection = (router) => {
     // Only handle GET requests
     if (req.method !== 'GET') return next();
 
-    // Skip file extensions (static assets)
-    if (STATIC_EXT_RE.test(req.path)) return next();
+    // Room routes can end with a dotted room name, search term, or custom server hostname.
+    const roomNavigation = /^\/(?:join|room)\//.test(req.path);
+    if (!roomNavigation && STATIC_EXT_RE.test(req.path)) return next();
 
     // Skip API, socket.io, and share routes (already handled above)
     if (req.path.startsWith('/socket.io')

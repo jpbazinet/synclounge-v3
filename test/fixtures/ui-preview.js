@@ -133,6 +133,12 @@ const store = createStore({
         hostId: 'user-0',
         users,
         messages: [
+          ...(new URLSearchParams(globalThis.location.search).has('longChat')
+            ? Array.from({ length: 30 }, (_, i) => ({
+              senderId: `user-${i % 6}`,
+              time: Date.now() - 120000 + i * 1000,
+              text: `Sample message ${i + 1}: checking that history stays compact and readable.`,
+            })) : []),
           { senderId: 'user-0', time: Date.now() - 60000, text: 'Everyone ready for movie night?' },
           { senderId: 'user-1', time: Date.now() - 45000, text: 'Ready! I brought the popcorn.' },
           {
@@ -169,6 +175,7 @@ const store = createStore({
       mutations: {
         SET_PREVIEW_HOST(state, id) { state.hostId = id; },
         SET_PREVIEW_MESSAGES(state, messages) { state.messages = messages; },
+        ADD_PREVIEW_MESSAGE(state, message) { state.messages.push(message); },
         ADD_MESSAGE(state, text) { state.messages.push({ senderId: 'user-0', time: Date.now(), text }); },
         SET_SYNC_PRESET(state, value) { state.syncPreset = value; },
         SET_PAUSING(state, value) { state.pausing = value; },
@@ -177,6 +184,7 @@ const store = createStore({
         REMOVE_USER(state, id) { delete state.users[id]; },
       },
       actions: {
+        MANUAL_SYNC() { globalThis.dispatchEvent(new Event('fixture-manual-sync')); },
         FETCH_SERVERS_HEALTH() {},
         DISCONNECT_IF_CONNECTED() {},
         SET_AND_CONNECT_AND_JOIN_ROOM() {},
@@ -192,6 +200,10 @@ const store = createStore({
     },
   },
 });
+if (previewScenario === 'guest-playback') {
+  users['user-1'].media = { title: 'Fixture movie', machineIdentifier: 'unshared', ratingKey: '42' };
+  store.commit('synclounge/SET_PREVIEW_HOST', 'user-1');
+}
 const router = createRouter({
   history: createMemoryHistory(),
   routes: [
@@ -200,7 +212,18 @@ const router = createRouter({
     path: i ? `/${name}` : '/', name, component: { render: () => null },
   })),
 });
+if (previewScenario === 'guest-playback') {
+  await router.push({ name: 'PlexHome', query: { playback: 'unavailable' } });
+}
 const app = createApp(Preview, { poster: image('SAMPLE MOVIE') });
 app.use(store).use(router).use(vuetify);
 app.directive('chat-scroll', {});
 app.mount('#app');
+
+// Controlled incoming-message input for isolated browser regression tests.
+globalThis.addEventListener('fixture-chat-message', ({ detail }) => {
+  if (typeof detail?.text !== 'string' || detail.text.length > 500) return;
+  store.commit('synclounge/ADD_PREVIEW_MESSAGE', {
+    senderId: 'user-1', time: Date.now(), text: detail.text,
+  });
+});

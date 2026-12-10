@@ -5,6 +5,16 @@ import { isVideoSupported, isAudioSupported, isContainerSupported } from '@/util
 import qualities from './qualities';
 
 const buggyChromeBitrate = 23000;
+// After the browser exhausts its video buffer, replace large segments for this
+// item only. A stricter personal quality limit always wins.
+const qualityLimit = (state, rootGetters) => {
+  const selected = rootGetters['settings/GET_SLPLAYERQUALITY'];
+  return state.videoQuotaFallback ? Math.min(selected || 8000, 8000) : selected;
+};
+const selectedAudio = (streams) => {
+  const audio = streams.filter(({ streamType }) => streamType === 2);
+  return audio.find(({ selected }) => selected) || audio[0];
+};
 
 const getQualityParameters = (bitrate) => {
   if (!bitrate) return {};
@@ -156,16 +166,19 @@ export default {
       return false;
     }
 
-    const audioStreams = getters.GET_STREAMS.filter(({ streamType }) => streamType === 2);
-    const anyAudioSupported = audioStreams.some(isAudioSupported);
-
-    if (audioStreams.length > 0 && !anyAudioSupported) {
+    const audioStream = selectedAudio(getters.GET_STREAMS);
+    if (audioStream && !isAudioSupported(audioStream)) {
       console.debug('CAN_DIRECT_PLAY: false audio codec not supported');
       return false;
     }
 
     console.debug('CAN_DIRECT_PLAY: true');
     return true;
+  },
+
+  GET_SHOULD_TRANSCODE_AUDIO: (state, getters) => {
+    const audio = selectedAudio(getters.GET_STREAMS);
+    return Boolean(audio) && !isAudioSupported(audio);
   },
 
   GET_DECISION_STREAMS: (state, getters) => getters.GET_DECISION_PART?.Stream || [],
@@ -252,7 +265,7 @@ export default {
     const extras = [];
 
     if (protocol === 'dash' && getters.GET_HEVC_VIDEO_STREAM) {
-      if (getters.GET_CAN_DIRECT_STREAM_HEVC_VIDEO) {
+      if (getters.GET_CAN_DIRECT_STREAM_HEVC_VIDEO && !state.videoQuotaFallback) {
         extras.push(
           addLimitation('scope=videoCodec&scopeName=hevc&type=upperBound'
                         + '&name=video.width&value=4096&replace=true'),
@@ -277,8 +290,8 @@ export default {
                               + `&protocol=${protocol}`));
     }
 
-    if (rootGetters['settings/GET_SLPLAYERQUALITY']) {
-      const quality = rootGetters['settings/GET_SLPLAYERQUALITY'];
+    const quality = qualityLimit(state, rootGetters);
+    if (quality) {
       extras.push(addLimitation('scope=videoCodec&scopeName=*&type=upperBound'
                                 + `&name=video.bitrate&value=${quality}&replace=true`));
     }
@@ -312,8 +325,8 @@ export default {
   GET_CAN_DIRECT_STREAM_HEVC_VIDEO: (state, getters) => Boolean(getters.GET_HEVC_VIDEO_STREAM)
     && isVideoSupported(getters.GET_HEVC_VIDEO_STREAM),
 
-  GET_SHOULD_FORCE_VIDEO_TRANSCODE: (state, getters) => Boolean(getters.GET_HEVC_VIDEO_STREAM)
-    && !getters.GET_CAN_DIRECT_STREAM_HEVC_VIDEO,
+  GET_SHOULD_FORCE_VIDEO_TRANSCODE: (state, getters) => state.videoQuotaFallback
+    || (Boolean(getters.GET_HEVC_VIDEO_STREAM) && !getters.GET_CAN_DIRECT_STREAM_HEVC_VIDEO),
 
   GET_DECISION_AND_START_PARAMS: (state, getters, rootState, rootGetters) => ({
     hasMDE: 1,
@@ -328,12 +341,14 @@ export default {
     subtitleSize: 100,
     audioBoost: 100,
     location: getters.GET_PLEX_SERVER_LOCATION,
-    ...getQualityParameters(rootGetters['settings/GET_SLPLAYERQUALITY']),
+    ...getQualityParameters(qualityLimit(state, rootGetters)),
     addDebugOverlay: 0,
 
     // TODO: figure out how to make autoAdjustQuality work
     autoAdjustQuality: 0,
-    directStreamAudio: getters.GET_FORCE_TRANSCODE || getters.GET_HEVC_VIDEO_STREAM ? 0 : 1,
+    directStreamAudio: getters.GET_FORCE_TRANSCODE || getters.GET_HEVC_VIDEO_STREAM
+      || getters.GET_SHOULD_TRANSCODE_AUDIO ? 0 : 1,
+    ...getters.GET_SHOULD_TRANSCODE_AUDIO && { audioCodec: 'aac' },
     autoAdjustSubtitle: 1,
     ...getters.GET_SHOULD_FORCE_VIDEO_TRANSCODE && {
       videoCodec: 'h264',
@@ -392,6 +407,7 @@ export default {
   GET_FORCE_TRANSCODE_RETRY: (state) => state.forceTranscodeRetry,
 
   GET_FORCE_TRANSCODE: (state, getters, rootState, rootGetters) => getters.GET_FORCE_TRANSCODE_RETRY
+    || state.videoQuotaFallback
     || rootGetters['settings/GET_SLPLAYERFORCETRANSCODE'],
 
   IS_CHANGING_SOURCE: (state) => state.isChangingSource,

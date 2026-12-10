@@ -8,9 +8,8 @@
       <v-menu
         v-model="emojiPickerOpen"
         :close-on-content-click="false"
-        top
-        offset-y
-        nudge-top="8"
+        location="top"
+        offset="8"
         max-width="360"
       >
         <template #activator="{ props }">
@@ -29,11 +28,11 @@
           <div class="emoji-search mb-1">
             <v-text-field
               v-model="emojiSearch"
-              dense
+              density="compact"
               hide-details
               placeholder="Search emoji..."
-              prepend-inner-icon="mdi-magnify"
-              outlined
+              prepend-inner-icon="search"
+              variant="outlined"
               @click.stop
             />
           </div>

@@ -1,6 +1,6 @@
 const { it } = require('node:test');
 const assert = require('node:assert/strict');
-// eslint-disable-next-line import/extensions
+// eslint-disable-next-line import-x/extensions
 const { createEventHandlers } = require('../packages/syncloungeserver/dist/socketserver/handlers.js');
 
 it('resumes diagnostics after the window expires and logs only one warning per window', (t) => {
@@ -33,6 +33,11 @@ it('resumes diagnostics after the window expires and logs only one warning per w
   });
   attach({ server: { on: (name, handler) => handler(socket) } });
   const diagnostic = listeners.get('playbackDiagnostic');
+  diagnostic({ event: 'guest-media-lookup' });
+  assert.ok(logs.some((line) => line.includes('guest-media-lookup')));
+  assert.equal(broadcasts.length, 0);
+  assert.equal(user.health, undefined);
+  t.mock.timers.tick(60000);
   const send = (count) => {
     for (let i = 0; i < count; i += 1) {
       diagnostic({ event: 'buffering-start', playback: { bufferAhead: 0 } });

@@ -22,13 +22,15 @@ export const isBuffering = () => getPlayer()?.isBuffering();
 
 export const isPlaying = () => !isPaused() && !isBuffering();
 
-export const getCurrentTime = () => getPlayer()?.getMediaElement().currentTime;
+export const getCurrentTime = () => getPlayer()?.getMediaElement()?.currentTime;
 
-export const getCurrentTimeMs = () => (getPlayer()?.getMediaElement().currentTime ?? 0) * 1000;
+export const getCurrentTimeMs = () => (getPlayer()?.getMediaElement()?.currentTime ?? 0) * 1000;
 
 export const getDurationMs = () => {
-  const { duration } = getPlayer().getMediaElement();
-  if (!Number.isNaN(duration)) {
+  const media = getPlayer()?.getMediaElement();
+  if (!media) return 0;
+  const { duration } = media;
+  if (Number.isFinite(duration)) {
     cachedDuration = duration * 1000;
   }
   return cachedDuration;
@@ -81,7 +83,7 @@ export const isTimeInBufferedRange = (timeMs) => {
   return false;
 };
 
-export const isMediaElementAttached = () => getRawPlayer()?.getMediaElement != null;
+export const isMediaElementAttached = () => Boolean(getPlayer()?.getMediaElement?.());
 
 export const addEventListener = (...args) => getRawPlayer().addEventListener(...args);
 
@@ -143,13 +145,11 @@ export const setCurrentTimeMs = (timeMs, { userInitiated = false } = {}) => {
   }
 };
 
-export const getSmallPlayButton = () => getOverlay()
-  .getControls()
-  .getControlsContainer()
-  .getElementsByClassName('shaka-small-play-button')[0];
+export const getSmallPlayButton = () => getOverlay().getControls().getControlsContainer()
+  .querySelector('.shaka-controls-button-panel .shaka-play-button');
 
 export const getBigPlayButton = () => getOverlay().getControls().getControlsContainer()
-  .getElementsByClassName('shaka-play-button')[0];
+  .querySelector('.shaka-big-buttons-container .shaka-play-button');
 
 export const getDimensions = () => {
   const {

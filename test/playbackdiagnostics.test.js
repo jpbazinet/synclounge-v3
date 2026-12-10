@@ -2,13 +2,13 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 // The generated dist module does not exist until build:server runs.
-/* eslint-disable import/extensions */
+/* eslint-disable import-x/extensions */
 const {
   sanitizePlaybackDiagnostic,
 } = require(
   '../packages/syncloungeserver/dist/socketserver/playbackdiagnostics.js',
 );
-/* eslint-enable import/extensions */
+/* eslint-enable import-x/extensions */
 
 test('sanitizes structured playback diagnostics without accepting unrelated fields', () => {
   const diagnostic = sanitizePlaybackDiagnostic({
@@ -134,4 +134,13 @@ test('bounds every seek landing timing field for malformed and boundary values',
       assert.equal(sanitized[field], value === 31536000000 ? value : null);
     }
   }
+});
+
+test('retains bounded audio state while rejecting invalid volume diagnostics', () => {
+  const valid = sanitizePlaybackDiagnostic({ event: 'playback-health', playback: { muted: true, volume: 0 } });
+  assert.equal(valid.playback.muted, true);
+  assert.equal(valid.playback.volume, 0);
+  const invalid = sanitizePlaybackDiagnostic({ event: 'playback-health', playback: { muted: 'false', volume: 2 } });
+  assert.equal(invalid.playback.volume, null);
+  assert.equal(invalid.playback.muted, undefined);
 });

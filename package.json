@@ -1,6 +1,6 @@
 {
   "name": "synclounge",
-  "version": "6.4.17",
+  "version": "6.4.30",
   "description": "Synced playback of Plex content",
   "author": "Chris Alves",
   "bin": "./server.js",
@@ -26,59 +26,59 @@
     "audit": "npm audit --audit-level=high",
     "test": "npm run build && npm run test:unit",
     "test:node": "node --test test/*.test.js",
-    "test:frontend": "vitest run",
+    "test:frontend": "node --no-experimental-webstorage ./node_modules/vitest/vitest.mjs run",
     "test:unit": "npm run test:node && npm run test:frontend",
     "test:ci": "npm run test:unit",
-    "prepare": "if-env SKIP_BUILD=true && echo 'Skipping build' || npm run build",
-    "test:sync-fuzz": "vitest run src/__tests__/sync-seek-harness.test.js src/__tests__/participant-health.test.js"
+    "prepare": "node -e \"if (process.env.SKIP_BUILD !== 'true') require('node:child_process').execSync('npm run build', { stdio: 'inherit' })\"",
+    "test:sync-fuzz": "node --no-experimental-webstorage ./node_modules/vitest/vitest.mjs run src/__tests__/sync-seek-harness.test.js src/__tests__/participant-health.test.js",
+    "check:dependencies": "npm ls --all",
+    "test:browser": "playwright test"
   },
   "dependencies": {
-    "cors": "^2.8.5",
-    "express": "^4.22.2",
-    "ipaddr.js": "^2.5.0",
-    "nconf": "^0.13.0",
-    "proxy-addr": "^2.0.7",
-    "socket.io": "^4.8.3",
-    "uuid": "^11.1.1"
+    "cors": "2.8.6",
+    "express": "5.3.0",
+    "ipaddr.js": "2.5.0",
+    "nconf": "0.13.0",
+    "proxy-addr": "2.0.8",
+    "socket.io": "4.8.4",
+    "uuid": "14.0.3"
   },
   "optionalDependencies": {
-    "bufferutil": "^4.0.8",
-    "utf-8-validate": "^6.0.4"
+    "bufferutil": "4.2.0",
+    "utf-8-validate": "6.1.0"
   },
   "devDependencies": {
+    "@babel/cli": "8.1.4",
+    "@babel/core": "8.1.4",
+    "@babel/preset-env": "8.1.4",
+    "@eslint/js": "10.0.1",
+    "@playwright/test": "1.65.1",
+    "@stylistic/eslint-plugin": "5.10.0",
+    "@vitejs/plugin-vue": "6.1.0",
+    "@vue/devtools-api": "8.2.1",
+    "@vue/test-utils": "2.6.0",
+    "caf": "15.0.1",
     "cast-mux.js": "npm:mux.js@7.0.3",
-    "@eslint/js": "^9.39.5",
-    "@stylistic/eslint-plugin": "^5.10.0",
-    "@babel/cli": "^8.0.4",
-    "@babel/core": "^8.0.1",
-    "@babel/preset-env": "^8.0.2",
-    "@delucis/if-env": "^1.1.2",
-    "@vitejs/plugin-vue": "^5.2.0",
-    "@vue/test-utils": "^2.4.6",
-    "caf": "^15.0.1",
-    "confusing-browser-globals": "^1.0.11",
-    "date-fns": "^2.30.0",
-    "detect-browser": "^5.3.0",
-    "eslint": "^9.39.5",
-    "eslint-import-resolver-alias": "^1.1.2",
-    "eslint-plugin-import": "^2.32.0",
-    "eslint-plugin-vue": "^10.10.0",
-    "fast-xml-parser": "^5.10.1",
-    "globals": "^17.9.0",
-    "happy-dom": "^20.11.1",
-    "mux.js": "^6.3.0",
-    "sass": "^1.93.2",
-    "shaka-player": "^4.16.13",
-    "socket.io-client": "^4.8.3",
-    "synclounge-libjass": "^1.0.0",
-    "vanilla-tilt": "^1.8.1",
-    "vite": "^6.4.3",
-    "vite-plugin-vuetify": "^2.0.0",
-    "vitest": "^4.1.10",
-    "vue": "^3.5.0",
-    "vue-router": "^4.4.0",
-    "vuetify": "^3.7.0",
-    "vuex": "^4.1.0"
+    "confusing-browser-globals": "1.0.11",
+    "date-fns": "4.4.0",
+    "detect-browser": "5.3.0",
+    "eslint": "10.16.0",
+    "eslint-plugin-import-x": "4.18.1",
+    "eslint-plugin-vue": "10.13.0",
+    "globals": "17.15.0",
+    "happy-dom": "21.0.4",
+    "sass": "1.108.2",
+    "shaka-player": "5.3.6",
+    "socket.io-client": "4.8.4",
+    "synclounge-libjass": "1.0.0",
+    "vanilla-tilt": "1.8.1",
+    "vite": "8.4.0",
+    "vite-plugin-vuetify": "2.1.3",
+    "vitest": "5.1.2",
+    "vue": "3.5.46",
+    "vue-router": "5.6.0",
+    "vuetify": "4.3.5",
+    "vuex": "4.1.0"
   },
   "bugs": {
     "url": "https://github.com/chrisae9/synclounge/issues"
@@ -90,16 +90,18 @@
     "url": "https://github.com/chrisae9/synclounge.git"
   },
   "engines": {
-    "node": "^22.18.0 || >=24.11.0"
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
   },
   "allowScripts": {
     "@parcel/watcher@2.6.0": true,
-    "bufferutil@4.1.0": true,
-    "esbuild@0.25.12": true,
+    "bufferutil@4.2.0": true,
     "fsevents@2.3.3": true,
-    "utf-8-validate@6.0.6": true
+    "utf-8-validate@6.1.0": true
   },
   "overrides": {
-    "qs": "^6.16.0"
+    "qs": "6.17.1",
+    "glob": "14.0.7",
+    "minimatch@>=9": "11.0.10",
+    "ws@8": "8.23.1"
   }
 }
